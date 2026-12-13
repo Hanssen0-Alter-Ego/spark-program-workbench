@@ -132,7 +132,7 @@ def _committee_talk_name(value: str | None) -> str:
     return (value or "").strip().removeprefix("@").casefold()
 
 
-def _ensure_talk_user(forum_username: str) -> dict | None:
+def _ensure_talk_user(forum_username: str, *, initial_role: str = "viewer") -> dict | None:
     """Provision a verified committee member without granting publishing privileges."""
     with STORE.transaction() as conn:
         bound = conn.execute("SELECT * FROM users WHERE lower(forum_username)=?", (forum_username,)).fetchall()
@@ -149,9 +149,9 @@ def _ensure_talk_user(forum_username: str) -> dict | None:
             return row
         conn.execute("INSERT INTO users VALUES(?,?,?,?,?,?)",
                      (forum_username, STORE.hash_password(secrets.token_urlsafe(24)),
-                      "viewer", forum_username, 1, utcnow()))
-    STORE.audit(forum_username, "talk_auto_provision", forum_username, {"role": "viewer"})
-    return {"username": forum_username, "forum_username": forum_username, "role": "viewer"}
+                      initial_role, forum_username, 1, utcnow()))
+    STORE.audit(forum_username, "talk_auto_provision", forum_username, {"role": initial_role})
+    return {"username": forum_username, "forum_username": forum_username, "role": initial_role}
 
 
 _LOGIN_ATTEMPTS: dict[str, list[float]] = {}
@@ -1874,7 +1874,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not member:
                     self._login_response(None, secure=True)
                     return
-                user = _ensure_talk_user(member)
+                initial_role = "operator" if WALLET_ONLY_LOGIN else "viewer"
+                user = _ensure_talk_user(member, initial_role=initial_role)
                 if not user:
                     raise PermissionError("委员账号不可用")
                 STORE.audit(user["username"], "committee_wallet_login", member, {})
