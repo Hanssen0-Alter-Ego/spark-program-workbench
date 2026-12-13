@@ -145,6 +145,43 @@ Netlify 提供一个可长期收藏的 `*.netlify.app` 入口。成员打开入�
 
 自行部署时，在 `deploy/netlify` 中执行 `npm ci` 和 `netlify deploy --prod`。在链接到该项目的目录运行 `netlify blobs:set workbench-gateway publisher-sha256 <配对摘要>` 即可登记摘要。用本机的新摘要覆盖后，入口会接受使用新配置的电脑同步地址。
 
+### Railway 试站
+
+用仓库根目录的 `Dockerfile` 部署一个独立服务。上传源码前，先为该服务挂载持久卷到 `/data`，将 `PORT` 设为 `8080`，然后创建 Railway 自带的 HTTPS 域名，目标端口也是 `8080`。在服务设置中启用 Serverless，将健康检查设为 `/api/health`。部署后在状态页确认健康检查通过。试站启动时开启团队模式，关闭自动 Notion 写入。
+
+试站的数据库、业务 JSON 和会话密钥存放在 `/data/state`。在服务内用管理命令给委员配置角色。
+
+```sh
+cd /app
+SPARK_DATA_DIR=/data/state python3 -m spark_web.manage_users xingtianchunyan --role administrator --forum-username xingtianchunyan
+```
+
+角色配置使用独立的本地密码。登录会话有效 12 小时。用手工测试稿和批注检查重启前后内容是否一致。
+
+#### CKB 钱包登录
+
+访问者可以连接支持 CKB 消息签名的钱包，签署一次限时登录消息。访客可只读查看总览、项目看板和论坛帖子时间线。已绑定的地址可访问完整工作台，沿用对应委员的角色、署名和审阅记录。签名在钱包内完成，整个过程不提交链上交易。
+
+在 Railway 的服务 **Variables** 中配置地址绑定，再应用部署：
+
+| 变量 | 值 |
+| --- | --- |
+| `SPARK_CKB_WALLET_BINDINGS` | JSON 对象，键是委员的 Talk 账号，值是 CCC 钱包连接器显示的完整地址或地址数组。例如 `{"xingtianchunyan":["<地址 1>","<地址 2>"],"hanssen":"<地址 3>"}`。保留原有条目，把占位值换成实际地址，可混合主网 `ckb1…` 和测试网 `ckt1…`，再从 Railway 应用变量变更并部署。 |
+
+同一个地址只能绑定一次。首页选主网或测试网，点「连接 CKB 钱包」，选钱包后点「签名并登录」。旧变量 `SPARK_CKB_WALLET_NETWORK` 可删除。已绑定的 Talk 账号沿用原角色。Railway 中的委员地址首次通过钱包验签、且需要创建新账号时，新账号自动获得 `operator` 角色，可保存 AI 设置及刷新同步。登录后可在页面右上角点「退出钱包登录」。管理员删除或更改绑定并部署后，受影响的原钱包会话失效。
+
+Railway 版仅支持钱包登录。管理员更换或遗失钱包时，在 Railway 服务的 **Variables** 中更新本人在 `SPARK_CKB_WALLET_BINDINGS` 里的地址并部署，再用新钱包登录。一次性访问密钥适用于本机运行的团队版。
+
+连接与消息验签使用 CCC。原生 CKB 钱包的消息签名可离线验签。JoyID 的消息签名和凭证与地址的归属在服务端分别核对，归属检查依赖 JoyID 对应网络的官方凭证服务。Docker 构建会从锁定的依赖版本生成浏览器和服务端文件。
+
+本地验证 CCC 签名时可以运行：
+
+```sh
+npm --prefix deploy/railway/wallet-auth ci --ignore-scripts
+npm --prefix deploy/railway/wallet-auth run build
+npm --prefix deploy/railway/wallet-auth test
+```
+
 ## 运行测试
 
 ```powershell

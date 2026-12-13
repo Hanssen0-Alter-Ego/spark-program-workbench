@@ -9,7 +9,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from .config import CACHE_PATH, DATA_PATH, ENV_PATH, ROOT, load_env
+from .config import CACHE_PATH, DATA_DIR, DATA_PATH, ENV_PATH, ROOT, load_env
 from .forum import clean_html, fetch_topic, fetch_topic_posts
 from . import draft_situations, draft_templates, drafting_characters, meeting_drafts, pre_review, project_tracking
 from . import first_payment, meeting_agenda, role_reply_templates, weekly_report
@@ -200,7 +200,8 @@ def apply_whitelist(board: dict, whitelist: dict) -> dict:
 
 
 def knowledge_root() -> Path:
-    return ROOT / "knowledge"
+    migrated = DATA_DIR / "knowledge"
+    return migrated if migrated.is_dir() else ROOT / "knowledge"
 
 
 def knowledge_files() -> list[dict]:
@@ -284,6 +285,7 @@ def tracker_module():
         module = importlib.util.module_from_spec(spec)
         assert spec and spec.loader
         spec.loader.exec_module(module)
+        module.KNOWLEDGE_DIR = str(knowledge_root())
         _TRACKER_MODULE = module
     return _TRACKER_MODULE
 
@@ -751,12 +753,25 @@ def ai_draft_plan(payload: dict, *, forum_weekly: dict | None = None,
     }
 
 
+def read_pre_review_reference() -> dict[str, str]:
+    path = DATA_DIR / "spark_pre_review_reference.json"
+    try:
+        reference = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(reference, dict):
+            return {}
+    except (OSError, ValueError):
+        return {}
+    return {key: reference[key].strip() for key in ("main_post", "template_post", "updated")
+            if isinstance(reference.get(key), str) and reference[key].strip()}
+
+
 def _pre_review_analysis_prompt(post: dict, supplement_content: str = "", sources=(), *,
                                 topic: dict | None = None) -> str:
     tracker = tracker_module()
     return pre_review.build_analysis_prompt(
         post, tracker.load_funding_rules_text(),
-        review_knowledge=format_knowledge(sources), supplement=supplement_content, topic=topic)
+        review_knowledge=format_knowledge(sources), supplement=supplement_content, topic=topic,
+        official_reference=read_pre_review_reference())
 
 
 def format_knowledge(sources) -> str:
@@ -1274,7 +1289,7 @@ def link_talk(meeting_id: str, index: int, url: str) -> dict:
                 raise KeyError("决议项不存在")
             date = meeting.get("date", "unknown")
             safe_date = re.sub(r'[\\/:*?"<>|]', '_', date)
-            dir_path = ROOT / "meetings" / safe_date
+            dir_path = DATA_DIR / "meetings" / safe_date
             dir_path.mkdir(parents=True, exist_ok=True)
             filepath = dir_path / f"{slug}_{post_id}.md"
             filepath.write_text(
