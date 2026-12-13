@@ -140,6 +140,30 @@ class WalletLoginEndpointTests(unittest.TestCase):
                     self.assertEqual(data["session"]["role"], "operator")
                     self.assertEqual(self.api("/api/drafts", cookie=cookie)[0], 200)
 
+    def test_wallet_only_provisions_operator_after_successful_signature(self):
+        self.bindings[OTHER] = "zz_tovarishch"
+        with patch.object(server, "WALLET_ONLY_LOGIN", True):
+            _, _, pending = self.api(CHALLENGE, {"address": OTHER})
+            with patch.object(wallet_auth, "verify", return_value=False):
+                self.assertEqual(self.api(LOGIN, {"signature": {}}, cookie=pending)[0], 403)
+            self.assertEqual(server.STORE.query(
+                "SELECT username FROM users WHERE forum_username=?", ("zz_tovarishch",)), [])
+
+            _, _, pending = self.api(CHALLENGE, {"address": OTHER})
+            with patch.object(wallet_auth, "verify", return_value=True):
+                status, _, cookie = self.api(LOGIN, {"signature": {}}, cookie=pending)
+            self.assertEqual(status, 200)
+            self.assertEqual(self.api("/api/workbench", cookie=cookie)[1]["session"]["role"], "operator")
+
+    def test_wallet_only_keeps_explicit_viewer_role(self):
+        with server.STORE.transaction() as conn:
+            conn.execute("UPDATE users SET role='viewer' WHERE forum_username='hanssen'")
+        with patch.object(server, "WALLET_ONLY_LOGIN", True), patch.object(wallet_auth, "verify", return_value=True):
+            _, _, pending = self.api(CHALLENGE, {"address": MAINNET})
+            status, _, cookie = self.api(LOGIN, {"signature": {}}, cookie=pending)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.api("/api/workbench", cookie=cookie)[1]["session"]["role"], "viewer")
+
     def test_unbound_and_invalid_signatures_cannot_create_a_session(self):
         _, _, pending = self.api(CHALLENGE, {"address": OTHER})
         with patch.object(wallet_auth, "verify") as verify:
